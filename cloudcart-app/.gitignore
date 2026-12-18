@@ -24,3 +24,10 @@ htmlcov/
 coverage/
 secrets.yaml
 *.secret.yaml
+
+.venv-test/
+.venv-ci/
+reports/
+.env
+.env.*
+!.env.example

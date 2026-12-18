@@ -22,7 +22,7 @@ pipeline {
         POSTGRES_USER = 'cloudcart_ci'
         POSTGRES_PASSWORD = 'ci-placeholder-password'
 
-        DATABASE_URL = 'postgresql://cloudcart_ci:ci-placeholder-password@postgres:5432/cloudcart_ci'
+        DATABASE_URL = 'postgresql+psycopg://cloudcart_ci:ci-placeholder-password@postgres:5432/cloudcart_ci'
         REDIS_URL = 'redis://redis:6379/0'
         JWT_SECRET = 'cloudcart-ci-placeholder-secret'
         JWT_ALGORITHM = 'HS256'
@@ -38,6 +38,8 @@ pipeline {
 
         // Docker Hub configuration
         DOCKERHUB_NAMESPACE = 'kunal161'
+
+        COMPOSE_PROJECT_NAME = "cloudcart-ci-${BUILD_NUMBER}"
 
         // Existing application directory on Jenkins EC2
         DEPLOY_DIR = '/home/ec2-user/CloudCart/cloudcart-app'
@@ -94,14 +96,33 @@ pipeline {
             }
         }
 
+        stage('Start CI Application') {
+            steps {
+                dir('cloudcart-app') {
+                    sh '''#!/usr/bin/env bash
+                    set -euo pipefail
+
+                    echo "Starting isolated CloudCart CI stack..."
+
+                    IMAGE_TAG="$GIT_SHA" docker compose up -d --wait
+
+                    echo "CloudCart CI stack started."
+                    '''
+                }
+            }
+        }
+
         stage('Verify Running Application') {
             steps {
                 sh '''#!/usr/bin/env bash
                 set -euo pipefail
 
-                echo "Checking current CloudCart application health..."
+                echo "Checking CloudCart application health..."
 
                 curl --fail --silent --show-error \
+                    --retry 30 \
+                    --retry-delay 5 \
+                    --retry-connrefused \
                     http://127.0.0.1/api/products/health
 
                 echo ""
@@ -288,6 +309,15 @@ pipeline {
                 allowEmptyResults: true,
                 testResults: 'cloudcart-app/reports/*.xml'
             )
+            dir('cloudcart-app') {
+                sh '''#!/usr/bin/env bash
+                set +e
+
+                echo "Cleaning up temporary CloudCart CI stack..."
+
+                docker compose down --volumes --remove-orphans
+                '''
+            }
         }
 
         success {

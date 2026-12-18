@@ -4,7 +4,6 @@ name: cloudcart
 services:
   postgres:
     image: postgres:16-alpine
-    container_name: cloudcart-postgres
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
@@ -23,7 +22,6 @@ services:
 
   redis:
     image: redis:7-alpine
-    container_name: cloudcart-redis
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
@@ -41,7 +39,6 @@ services:
     build:
       context: .
       dockerfile: services/user-service/Dockerfile
-    container_name: cloudcart-user-service
     restart: unless-stopped
     environment:
       DATABASE_URL: ${DATABASE_URL}
@@ -69,7 +66,6 @@ services:
     build:
       context: .
       dockerfile: services/product-service/Dockerfile
-    container_name: cloudcart-product-service
     restart: unless-stopped
     environment:
       DATABASE_URL: ${DATABASE_URL}
@@ -94,7 +90,6 @@ services:
     build:
       context: .
       dockerfile: services/cart-service/Dockerfile
-    container_name: cloudcart-cart-service
     restart: unless-stopped
     environment:
       REDIS_URL: ${REDIS_URL}
@@ -124,7 +119,6 @@ services:
     build:
       context: .
       dockerfile: services/order-service/Dockerfile
-    container_name: cloudcart-order-service
     restart: unless-stopped
     environment:
       DATABASE_URL: ${DATABASE_URL}
@@ -154,7 +148,6 @@ services:
     build:
       context: .
       dockerfile: services/ai-service/Dockerfile
-    container_name: cloudcart-ai-service
     restart: unless-stopped
     environment:
       PRODUCT_SERVICE_URL: ${PRODUCT_SERVICE_URL}
@@ -179,7 +172,6 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
-    container_name: cloudcart-frontend
     restart: unless-stopped
     ports:
       - "80:80"
