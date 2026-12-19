@@ -86,8 +86,6 @@ pipeline {
 
                     echo "Building six CloudCart application images..."
 
-                    # Compose image names use IMAGE_TAG.
-                    # Build directly with this Git commit's tag.
                     IMAGE_TAG="$GIT_SHA" docker compose build
 
                     echo "All six application images built successfully."
@@ -254,7 +252,6 @@ pipeline {
                         --username "$DOCKERHUB_USERNAME" \
                         --password-stdin
 
-                    # Always log out, including if a push fails.
                     trap 'docker logout >/dev/null 2>&1 || true' EXIT
 
                     services=(
@@ -280,13 +277,10 @@ pipeline {
                         echo "Repository: $repository"
                         echo "----------------------------------------"
 
-                        # Confirm the locally built commit image exists.
                         docker image inspect "$commit_image" >/dev/null
 
-                        # Push the immutable commit-specific image.
                         docker push "$commit_image"
 
-                        # Create and publish the latest tag.
                         docker tag "$commit_image" "$latest_image"
 
                         docker push "$latest_image"
@@ -295,6 +289,119 @@ pipeline {
                     done
 
                     echo "All six CloudCart images published successfully."
+                    '''
+                }
+            }
+        }
+
+        // NEW: GitOps deployment stage
+        stage('Update Kubernetes Manifests for Argo CD') {
+            steps {
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: 'github-credentials',
+                        usernameVariable: 'GITHUB_USERNAME',
+                        passwordVariable: 'GITHUB_TOKEN'
+                    )
+                ]) {
+                    sh '''#!/usr/bin/env bash
+                    set -euo pipefail
+                    set +x
+
+                    echo "Updating Kubernetes manifests..."
+
+                    python3 - <<'PY'
+import os
+import re
+from pathlib import Path
+
+manifest = Path("kubernetes/apps.yaml")
+
+if not manifest.is_file():
+    raise SystemExit("ERROR: kubernetes/apps.yaml was not found.")
+
+content = manifest.read_text()
+
+namespace = os.environ["DOCKERHUB_NAMESPACE"]
+tag = os.environ["GIT_SHA"]
+
+services = [
+    "user-service",
+    "product-service",
+    "cart-service",
+    "order-service",
+    "ai-service",
+    "frontend",
+]
+
+for service in services:
+    image = f"{namespace}/cloudcart-{service}"
+    pattern = rf"(image:\\s*{re.escape(image)}:)[^\\s]+"
+
+    content, count = re.subn(
+        pattern,
+        lambda match: match.group(1) + tag,
+        content
+    )
+
+    if count != 1:
+        raise SystemExit(
+            f"Expected exactly one image reference for {image}; found {count}"
+        )
+
+manifest.write_text(content)
+
+print(f"Successfully updated all six images to {tag}.")
+PY
+
+                    echo "Configuring Git commit identity..."
+
+                    git config user.name "Jenkins CI"
+                    git config user.email "jenkins-ci@users.noreply.github.com"
+
+                    git add kubernetes/apps.yaml
+
+                    if git diff --cached --quiet; then
+                        echo "No Kubernetes manifest changes to commit."
+                        exit 0
+                    fi
+
+                    git commit -m "Deploy CloudCart images ${GIT_SHA}"
+
+                    # Use Git askpass so the token is not placed
+                    # directly in the Git command-line arguments.
+                    ASKPASS_SCRIPT=$(mktemp)
+
+                    cleanup() {
+                        rm -f "$ASKPASS_SCRIPT"
+                    }
+
+                    trap cleanup EXIT
+
+                    cat > "$ASKPASS_SCRIPT" <<'ASKPASS'
+#!/bin/sh
+case "$1" in
+    *Username*)
+        printf '%s\\n' "$GITHUB_USERNAME"
+        ;;
+    *Password*)
+        printf '%s\\n' "$GITHUB_TOKEN"
+        ;;
+    *)
+        exit 1
+        ;;
+esac
+ASKPASS
+
+                    chmod 700 "$ASKPASS_SCRIPT"
+
+                    echo "Pushing Kubernetes manifest update to GitHub..."
+
+                    GIT_ASKPASS="$ASKPASS_SCRIPT" \
+                    GIT_TERMINAL_PROMPT=0 \
+                    git push origin HEAD:main
+
+                    echo "GitOps manifest update pushed successfully."
                     '''
                 }
             }
@@ -309,6 +416,7 @@ pipeline {
                 allowEmptyResults: true,
                 testResults: 'cloudcart-app/reports/*.xml'
             )
+
             dir('cloudcart-app') {
                 sh '''#!/usr/bin/env bash
                 set +e
@@ -323,7 +431,7 @@ pipeline {
         success {
             echo """
                 =========================================
-                CLOUDCART CI PIPELINE SUCCESSFUL!
+                CLOUDCART CI/CD PIPELINE SUCCESSFUL!
                 =========================================
 
                 Git Commit: ${env.GIT_SHA}
@@ -337,10 +445,11 @@ pipeline {
                 ${env.DOCKERHUB_NAMESPACE}/cloudcart-ai-service:${env.GIT_SHA}
                 ${env.DOCKERHUB_NAMESPACE}/cloudcart-frontend:${env.GIT_SHA}
 
-                All six latest tags have also been updated.
+                Kubernetes manifests updated in GitHub.
+                Argo CD will synchronize the new version.
 
-                No EC2 deployment was performed.
-                No AWS ECR operations were performed.
+                No direct EC2 deployment performed.
+                No AWS ECR operations performed.
 
                 =========================================
             """
@@ -349,7 +458,7 @@ pipeline {
         failure {
             echo """
                 =========================================
-                CLOUDCART CI PIPELINE FAILED!
+                CLOUDCART CI/CD PIPELINE FAILED!
                 =========================================
 
                 Git Commit: ${env.GIT_SHA}
