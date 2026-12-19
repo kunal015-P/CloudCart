@@ -36,16 +36,18 @@ pipeline {
 
         CORS_ORIGINS = 'http://localhost:80'
 
-        // Docker Hub configuration
         DOCKERHUB_NAMESPACE = 'kunal161'
 
         COMPOSE_PROJECT_NAME = "cloudcart-ci-${BUILD_NUMBER}"
 
-        // Existing application directory on Jenkins EC2
         DEPLOY_DIR = '/home/ec2-user/CloudCart/cloudcart-app'
     }
 
     stages {
+
+        // --------------------------------------------------
+        // CHECKOUT AND DETECT JENKINS GENERATED COMMITS
+        // --------------------------------------------------
 
         stage('Checkout') {
             steps {
@@ -56,13 +58,44 @@ pipeline {
                         script: 'git rev-parse --short=12 HEAD',
                         returnStdout: true
                     ).trim()
-                }
 
-                echo "Checked out CloudCart commit: ${env.GIT_SHA}"
+                    env.COMMIT_MESSAGE = sh(
+                        script: 'git log -1 --pretty=%s',
+                        returnStdout: true
+                    ).trim()
+
+                    env.SKIP_PIPELINE = 'false'
+
+                    if (env.COMMIT_MESSAGE.startsWith('Deploy CloudCart images')) {
+                        env.SKIP_PIPELINE = 'true'
+
+                        currentBuild.description =
+                            'Skipped Jenkins-generated GitOps commit'
+
+                        echo '========================================='
+                        echo 'JENKINS GITOPS COMMIT DETECTED'
+                        echo 'Skipping build, tests and image publishing.'
+                        echo "Commit: ${env.GIT_SHA}"
+                        echo '========================================='
+                    } else {
+                        echo 'Application commit detected.'
+                        echo "Commit: ${env.GIT_SHA}"
+                    }
+                }
             }
         }
 
+        // --------------------------------------------------
+        // VALIDATE DOCKER COMPOSE
+        // --------------------------------------------------
+
         stage('Validate Docker Compose') {
+            when {
+                expression {
+                    env.SKIP_PIPELINE != 'true'
+                }
+            }
+
             steps {
                 dir('cloudcart-app') {
                     sh '''#!/usr/bin/env bash
@@ -78,7 +111,17 @@ pipeline {
             }
         }
 
+        // --------------------------------------------------
+        // BUILD DOCKER IMAGES
+        // --------------------------------------------------
+
         stage('Build Docker Images') {
+            when {
+                expression {
+                    env.SKIP_PIPELINE != 'true'
+                }
+            }
+
             steps {
                 dir('cloudcart-app') {
                     sh '''#!/usr/bin/env bash
@@ -94,7 +137,17 @@ pipeline {
             }
         }
 
+        // --------------------------------------------------
+        // START CI APPLICATION
+        // --------------------------------------------------
+
         stage('Start CI Application') {
+            when {
+                expression {
+                    env.SKIP_PIPELINE != 'true'
+                }
+            }
+
             steps {
                 dir('cloudcart-app') {
                     sh '''#!/usr/bin/env bash
@@ -110,7 +163,17 @@ pipeline {
             }
         }
 
+        // --------------------------------------------------
+        // VERIFY APPLICATION
+        // --------------------------------------------------
+
         stage('Verify Running Application') {
+            when {
+                expression {
+                    env.SKIP_PIPELINE != 'true'
+                }
+            }
+
             steps {
                 sh '''#!/usr/bin/env bash
                 set -euo pipefail
@@ -129,7 +192,17 @@ pipeline {
             }
         }
 
+        // --------------------------------------------------
+        // INSTALL TEST DEPENDENCIES
+        // --------------------------------------------------
+
         stage('Install Test Dependencies') {
+            when {
+                expression {
+                    env.SKIP_PIPELINE != 'true'
+                }
+            }
+
             steps {
                 dir('cloudcart-app') {
                     sh '''#!/usr/bin/env bash
@@ -146,7 +219,17 @@ pipeline {
             }
         }
 
+        // --------------------------------------------------
+        // INTEGRATION TESTS
+        // --------------------------------------------------
+
         stage('Integration Tests') {
+            when {
+                expression {
+                    env.SKIP_PIPELINE != 'true'
+                }
+            }
+
             steps {
                 dir('cloudcart-app') {
                     sh '''#!/usr/bin/env bash
@@ -166,10 +249,14 @@ pipeline {
             }
         }
 
+        // --------------------------------------------------
+        // OPTIONAL END-TO-END TESTS
+        // --------------------------------------------------
+
         stage('End-to-End Tests') {
             when {
                 expression {
-                    return params.RUN_E2E
+                    env.SKIP_PIPELINE != 'true' && params.RUN_E2E
                 }
             }
 
@@ -192,7 +279,17 @@ pipeline {
             }
         }
 
+        // --------------------------------------------------
+        // SONARQUBE ANALYSIS
+        // --------------------------------------------------
+
         stage('SonarQube Analysis') {
+            when {
+                expression {
+                    env.SKIP_PIPELINE != 'true'
+                }
+            }
+
             steps {
                 dir('cloudcart-app') {
                     script {
@@ -208,7 +305,17 @@ pipeline {
             }
         }
 
+        // --------------------------------------------------
+        // SONARQUBE QUALITY GATE
+        // --------------------------------------------------
+
         stage('SonarQube Quality Gate') {
+            when {
+                expression {
+                    env.SKIP_PIPELINE != 'true'
+                }
+            }
+
             steps {
                 timeout(time: 5, unit: 'MINUTES') {
                     script {
@@ -226,7 +333,17 @@ pipeline {
             }
         }
 
+        // --------------------------------------------------
+        // PUSH IMAGES TO DOCKER HUB
+        // --------------------------------------------------
+
         stage('Login and Push Images to Docker Hub') {
+            when {
+                expression {
+                    env.SKIP_PIPELINE != 'true'
+                }
+            }
+
             steps {
                 withCredentials([
                     usernamePassword(
@@ -272,10 +389,7 @@ pipeline {
                         commit_image="$repository:$GIT_SHA"
                         latest_image="$repository:latest"
 
-                        echo "----------------------------------------"
                         echo "Publishing $service"
-                        echo "Repository: $repository"
-                        echo "----------------------------------------"
 
                         docker image inspect "$commit_image" >/dev/null
 
@@ -294,8 +408,17 @@ pipeline {
             }
         }
 
-        // NEW: GitOps deployment stage
+        // --------------------------------------------------
+        // GITOPS: UPDATE KUBERNETES MANIFESTS
+        // --------------------------------------------------
+
         stage('Update Kubernetes Manifests for Argo CD') {
+            when {
+                expression {
+                    env.SKIP_PIPELINE != 'true'
+                }
+            }
+
             steps {
                 withCredentials([
                     usernamePassword(
@@ -308,7 +431,7 @@ pipeline {
                     set -euo pipefail
                     set +x
 
-                    echo "Updating Kubernetes manifests..."
+                    echo "Updating Kubernetes image tags to $GIT_SHA..."
 
                     python3 - <<'PY'
 import os
@@ -318,7 +441,7 @@ from pathlib import Path
 manifest = Path("kubernetes/apps.yaml")
 
 if not manifest.is_file():
-    raise SystemExit("ERROR: kubernetes/apps.yaml was not found.")
+    raise SystemExit("ERROR: kubernetes/apps.yaml not found.")
 
 content = manifest.read_text()
 
@@ -351,10 +474,8 @@ for service in services:
 
 manifest.write_text(content)
 
-print(f"Successfully updated all six images to {tag}.")
+print(f"All six images updated to {tag}.")
 PY
-
-                    echo "Configuring Git commit identity..."
 
                     git config user.name "Jenkins CI"
                     git config user.email "jenkins-ci@users.noreply.github.com"
@@ -368,8 +489,6 @@ PY
 
                     git commit -m "Deploy CloudCart images ${GIT_SHA}"
 
-                    # Use Git askpass so the token is not placed
-                    # directly in the Git command-line arguments.
                     ASKPASS_SCRIPT=$(mktemp)
 
                     cleanup() {
@@ -408,6 +527,10 @@ ASKPASS
         }
     }
 
+    // ------------------------------------------------------
+    // POST BUILD ACTIONS
+    // ------------------------------------------------------
+
     post {
         always {
             echo 'Publishing available test reports...'
@@ -429,30 +552,46 @@ ASKPASS
         }
 
         success {
-            echo """
-                =========================================
-                CLOUDCART CI/CD PIPELINE SUCCESSFUL!
-                =========================================
+            script {
+                if (env.SKIP_PIPELINE == 'true') {
+                    echo """
+                    =========================================
+                    GITOPS COMMIT IGNORED
+                    =========================================
 
-                Git Commit: ${env.GIT_SHA}
+                    Commit: ${env.GIT_SHA}
+                    No images were rebuilt.
+                    No new deployment commit was created.
 
-                Published Docker Hub images:
+                    =========================================
+                    """
+                } else {
+                    echo """
+                    =========================================
+                    CLOUDCART CI/CD PIPELINE SUCCESSFUL!
+                    =========================================
 
-                ${env.DOCKERHUB_NAMESPACE}/cloudcart-user-service:${env.GIT_SHA}
-                ${env.DOCKERHUB_NAMESPACE}/cloudcart-product-service:${env.GIT_SHA}
-                ${env.DOCKERHUB_NAMESPACE}/cloudcart-cart-service:${env.GIT_SHA}
-                ${env.DOCKERHUB_NAMESPACE}/cloudcart-order-service:${env.GIT_SHA}
-                ${env.DOCKERHUB_NAMESPACE}/cloudcart-ai-service:${env.GIT_SHA}
-                ${env.DOCKERHUB_NAMESPACE}/cloudcart-frontend:${env.GIT_SHA}
+                    Git Commit: ${env.GIT_SHA}
 
-                Kubernetes manifests updated in GitHub.
-                Argo CD will synchronize the new version.
+                    Published Docker Hub images:
 
-                No direct EC2 deployment performed.
-                No AWS ECR operations performed.
+                    ${env.DOCKERHUB_NAMESPACE}/cloudcart-user-service:${env.GIT_SHA}
+                    ${env.DOCKERHUB_NAMESPACE}/cloudcart-product-service:${env.GIT_SHA}
+                    ${env.DOCKERHUB_NAMESPACE}/cloudcart-cart-service:${env.GIT_SHA}
+                    ${env.DOCKERHUB_NAMESPACE}/cloudcart-order-service:${env.GIT_SHA}
+                    ${env.DOCKERHUB_NAMESPACE}/cloudcart-ai-service:${env.GIT_SHA}
+                    ${env.DOCKERHUB_NAMESPACE}/cloudcart-frontend:${env.GIT_SHA}
 
-                =========================================
-            """
+                    Kubernetes manifests updated in GitHub.
+                    Argo CD will synchronize the new version.
+
+                    No direct EC2 deployment performed.
+                    No AWS ECR operations performed.
+
+                    =========================================
+                    """
+                }
+            }
         }
 
         failure {
@@ -463,7 +602,7 @@ ASKPASS
 
                 Git Commit: ${env.GIT_SHA}
 
-                Check the Jenkins console output
+                Check Jenkins Console Output
                 to identify the failed stage.
 
                 =========================================
