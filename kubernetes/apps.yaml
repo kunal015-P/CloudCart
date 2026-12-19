@@ -16,7 +16,7 @@ spec:
     spec:
       containers:
         - name: user-service
-          image: kunal161/cloudcart-user-service:abe12b33e39d
+          image: kunal161/cloudcart-user-service:078f83b03fa0
           imagePullPolicy: Always
           ports:
             - containerPort: 8001
@@ -90,7 +90,7 @@ spec:
     spec:
       containers:
         - name: product-service
-          image: kunal161/cloudcart-product-service:abe12b33e39d
+          image: kunal161/cloudcart-product-service:078f83b03fa0
           imagePullPolicy: Always
           ports:
             - containerPort: 8002
@@ -149,7 +149,7 @@ spec:
     spec:
       containers:
         - name: cart-service
-          image: kunal161/cloudcart-cart-service:abe12b33e39d
+          image: kunal161/cloudcart-cart-service:078f83b03fa0
           imagePullPolicy: Always
           ports:
             - containerPort: 8003
@@ -220,7 +220,7 @@ spec:
     spec:
       containers:
         - name: order-service
-          image: kunal161/cloudcart-order-service:abe12b33e39d
+          image: kunal161/cloudcart-order-service:078f83b03fa0
           imagePullPolicy: Always
           ports:
             - containerPort: 8004
@@ -291,7 +291,7 @@ spec:
     spec:
       containers:
         - name: ai-service
-          image: kunal161/cloudcart-ai-service:abe12b33e39d
+          image: kunal161/cloudcart-ai-service:078f83b03fa0
           imagePullPolicy: Always
           ports:
             - containerPort: 8005
@@ -350,7 +350,7 @@ spec:
     spec:
       containers:
         - name: frontend
-          image: kunal161/cloudcart-frontend:abe12b33e39d
+          image: kunal161/cloudcart-frontend:078f83b03fa0
           imagePullPolicy: Always
           ports:
             - containerPort: 80
